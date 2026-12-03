@@ -8,8 +8,10 @@ re-sorted before they are compared.
     sharp     the multisets are equal
     over      got is a genuine upper bound: expected embeds unitally in got,
               but the two are not equal
-    under     dim(got) < dim(expected)
+    under     nonempty got has dim(got) < dim(expected)
     mismatch  equal or larger dimension but structurally incomparable
+    unsound   the target does not embed in the bound at the rung reached
+    nobound   no usable bound was established
     error     the Magma driver raised on this curve
 
 'under' is expected in one place. For geometrically simple genus-2 curves whose
@@ -19,10 +21,11 @@ truth is [CC, CC]. eta is a min over primes, so raising B does not help. That
 is a documented limitation of the method, not a harness bug, which is why it is
 counted rather than treated as failure.
 
-When several passes have computed the same id at different B, the rows are
-folded to one. The reported algebra is NOT monotone in B (see README.md), so
-the fold keeps the row with the smallest total dimension of 'got' rather than
-the largest B; ties go to the larger B. --all-bounds turns the fold off.
+When several passes have computed the same (id, kind), the rows are folded to
+one. The reported algebra is not monotone in B (see README.md). Among usable
+bounds, the smallest total dimension of 'got' wins; ties go to the larger B.
+Unsound rows take precedence at the largest B seen, and are discarded when a
+larger B is available. --all-bounds turns the fold off.
 
 Usage:
     report.py RESULTS.tsv [RESULTS.tsv ...] [--meta PREPARED.tsv ...]
@@ -37,7 +40,7 @@ import sys
 BASE_DIMENSIONS = {"RR": 1, "CC": 2, "HH": 4}
 MATRIX_TOKEN = re.compile(r"M_([1-9][0-9]*)\((RR|CC|HH)\)\Z")
 
-VERDICTS = ("sharp", "over", "under", "mismatch", "unsound", "error")
+VERDICTS = ("sharp", "over", "under", "mismatch", "unsound", "nobound", "error")
 
 RESULT_COLUMNS = 7  # id, kind, B, expected, got, cputime, status
 
@@ -174,6 +177,8 @@ def classify(expected, got, status):
         return "error", []
     exp = parse_multiset(expected)
     obs = parse_multiset(got)
+    if not obs:
+        return "nobound", []
     if exp == obs and not any(_is_ambiguous(tok) for tok in obs):
         return "sharp", []
     de, unk_e = total_dim(exp)
@@ -189,14 +194,9 @@ def classify(expected, got, status):
 
 
 def tightness(row):
-    """Fold key: smaller is a better bound. Sorts (rank, dim, -B).
+    """Fold key: (rank, dim, -B), with smaller keys preferred.
 
-    An unsound row outranks every ok row so it cannot be hidden by folding.
-    Rank first, because two of the three outcomes carry no bound to compare:
-    an empty 'got' (RealRepresentationBound returned []) and an 'error' row
-    both have dimension 0 and would otherwise win every fold. Only within
-    rank 0 does the dimension mean anything, and there the smallest total
-    dimension is the tightest bound, whatever B produced it.
+    Unsound rows below the largest B must be removed before this comparison.
     """
     obs = parse_multiset(row["got"])
     dim, unknown = total_dim(obs)
@@ -277,9 +277,9 @@ def main(argv=None):
                          "(genus 2: geom_end_alg)")
     ap.add_argument("--list-nonsharp", metavar="FILE",
                     help="write the ids worth re-running at a higher B")
-    ap.add_argument("--nonsharp-verdicts", default="over,mismatch,unsound,error",
+    ap.add_argument("--nonsharp-verdicts", default="over,mismatch,unsound,nobound,error",
                     help="which verdicts --list-nonsharp collects "
-                         "(default: over,mismatch,unsound,error; 'under' is excluded "
+                         "(default: over,mismatch,unsound,nobound,error; 'under' is excluded "
                          "because a larger B cannot recover a missed factor)")
     ap.add_argument("--by-id", action="store_true",
                     help="also dump every non-sharp row")
@@ -305,28 +305,33 @@ def main(argv=None):
     nonsharp_rows = []
     wanted = set(v.strip() for v in args.nonsharp_verdicts.split(",") if v.strip())
 
-    # The reported algebra is NOT monotone in B (README.md, "The bound is not
-    # monotone in B"), so a larger B is not a better answer. Fold on the
-    # tightest bound instead: smallest total dimension of 'got', ties to the
-    # larger B. Since only non-sharp ids are ever re-run, and 'under' ids are
-    # not re-run at all, this can lose a sharp row to a smaller-dimensional
-    # 'under' row but can never turn a non-sharp id into a false 'sharp'.
+    # A low-rung unsound result may resolve at a higher B. Find the largest B
+    # before folding so input order cannot hide a later unsound result.
     best = {}
     largest_b = {}
-    for row in load_results(args.results):
+    results = list(load_results(args.results))
+    if not args.all_bounds:
+        for row in results:
+            key = (row["id"], row["kind"])
+            largest_b[key] = max(largest_b.get(key, 0), int(row["B"]))
+    for row in results:
         key = (row["id"], row["kind"], row["B"]) if args.all_bounds \
             else (row["id"], row["kind"])
+        if (not args.all_bounds and row["status"] == "unsound"
+                and int(row["B"]) < largest_b[key]):
+            superseded += 1
+            continue
         previous = best.get(key)
         if previous is None:
             best[key] = row
         elif args.all_bounds or row["B"] == previous["B"]:
             duplicates += 1
+            if row["status"] == "unsound" and previous["status"] != "unsound":
+                best[key] = row
         else:
             superseded += 1
             if tightness(row) < tightness(previous):
                 best[key] = row
-        if not args.all_bounds:
-            largest_b[key] = max(largest_b.get(key, 0), int(row["B"]))
 
     kept_smaller_b = sum(1 for key, row in best.items()
                          if int(row["B"]) < largest_b.get(key, 0))
@@ -386,16 +391,17 @@ def main(argv=None):
               % (kind, cputime[kind], cputime[kind] / n, n), file=out)
     if nobound:
         print("Note: %d row(s) established no bound at all "
-              "(RealRepresentationBound returned []); they are counted as 'under'."
+              "(RealRepresentationBound returned []); they are counted as 'nobound'."
               % nobound, file=out)
     if superseded:
-        print("Note: %d row(s) folded away; one row kept per id, the one with "
-              "the smallest dim(got)." % superseded, file=out)
+        print("Note: %d row(s) folded away; unsound rows at the largest B take "
+              "precedence, otherwise the smallest dim(got) wins among usable bounds."
+              % superseded, file=out)
     if kept_smaller_b:
         print("Note: for %d id(s) the kept row is not the largest B computed "
               "(the bound is not monotone in B)." % kept_smaller_b, file=out)
     if duplicates:
-        print("Note: %d duplicate (id, kind, B) row(s) ignored." % duplicates, file=out)
+        print("Note: %d duplicate (id, kind, B) row(s) combined." % duplicates, file=out)
     if unknown_tokens:
         print("Note: unrecognised algebra string(s), counted as 'mismatch': %s"
               % ", ".join("%s x%d" % kv for kv in unknown_tokens.most_common()), file=out)

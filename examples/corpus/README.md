@@ -135,13 +135,11 @@ have", and `report.py` does not treat it as one; see below.
 
 ### Two-pass strategy
 
-The multi-pass strategy survives the previous section intact, for two reasons:
-only ids that came back non-sharp are re-run, and the fold keeps the *tightest*
-row rather than the newest one. A re-run can therefore waste `B` on a curve, but
-it can never make the combined table worse than the cheap pass alone, and it can
-never manufacture a false `sharp`: a row is only reported `sharp` if some pass
-actually computed that multiset. Run the whole corpus cheaply, then spend the
-expensive `B` only where it can help:
+Only ids that came back non-sharp are re-run, and the fold keeps the *tightest*
+usable bound. An `unsound` row signals a problem at the largest `B` seen for
+that `(id, kind)`; a row at a strictly larger `B` supersedes it. A row is only
+reported `sharp` if some pass computed that multiset. Run the whole
+corpus cheaply, then spend the expensive `B` only where it can help:
 
 ```sh
 ./run_corpus.sh -i prepared/g2.tsv -o results/g2.B64.tsv -B 64 -j 200 -c 400
@@ -152,20 +150,20 @@ expensive `B` only where it can help:
 ./report.py results/g2.B64.tsv results/g2.B1024.tsv --meta prepared/g2.tsv
 ```
 
-`--list-nonsharp` collects the `over`, `mismatch`, `unsound` and `error` ids by
-default and deliberately leaves out `under`. An `under` is the prime-field
+`--list-nonsharp` collects the `over`, `mismatch`, `unsound`, `nobound`, and `error`
+ids by default and deliberately leaves out `under`. An `under` is the prime-field
 Frobenius limitation documented below, not a `B` that was too small; and since
 the fold keeps the smallest-dimension row, a larger-`B` row could not displace
 an `under` one anyway. Cost goes roughly as `B`: measured at genus 2, 0.35 s/curve
 at `B=50`, 0.73 s at `B=100`, 2.0 s at `B=200`.
 
-Hand `report.py` both files and it folds each id to one row: the one with the
-**smallest total dimension** of `got`, ties going to the larger `B`. That is
-the tightest bound any pass established, which is the state of knowledge after
-both passes. Rows carrying no bound at all (empty `got`, or status `error`)
-also have dimension 0 and are ranked last rather than first, so they never win
-a fold against a real answer. `--all-bounds` turns the fold off and reports
-every `(id, B)` separately, which is how you see what the extra `B` actually
+Hand `report.py` both files and it folds each `(id, kind)` to one row. An
+`unsound` row at the largest `B` takes precedence, including over an `ok` row at
+the same `B`. Unsound rows at smaller `B` are discarded. Among the remaining
+usable bounds, the row with the **smallest total dimension** of `got` wins,
+with ties going to the larger `B`. Rows carrying no bound at all (empty `got`,
+or status `error`) never win a fold against a usable bound. `--all-bounds` turns
+the fold off and reports every `(id, B)` separately, showing what the extra `B`
 bought. The report prints a note counting the ids whose kept row is not the
 largest `B` computed, which is the non-monotonicity showing up in your own data.
 
@@ -288,8 +286,10 @@ comparing):
 | --- | --- |
 | `sharp` | the multisets are equal |
 | `over` | got is a genuine upper bound: expected embeds unitally in got, but the two are not equal |
-| `under` | `dim(got) < dim(expected)` |
+| `under` | nonempty `got` has `dim(got) < dim(expected)` |
 | `mismatch` | equal or larger dimension but structurally incomparable |
+| `unsound` | the target does not embed in the bound at the rung reached |
+| `nobound` | no usable bound was established; retry at a larger `B` |
 | `error` | the driver raised on this curve |
 
 Dimensions over R: `RR` 1, `CC` 2, `HH` 4, and `M_k(D)` has dimension
@@ -366,5 +366,6 @@ even though a simple abelian surface with the same real algebra is not.
   is dropped on its own and that curve is simply re-run; it can never fuse with
   the next chunk's first row into a well-formed row for another id.
 * `RealRepresentationBound` returning `[]` means no bound was established at
-  all. That is recorded as an empty `got` with status `ok`; the report counts it
-  as `under` and prints a separate note saying how many there were.
+  all. That is recorded as an empty `got` with status `ok`. The report counts it
+  as `nobound`, includes it in the default retry list, and prints a separate
+  note saying how many there were.

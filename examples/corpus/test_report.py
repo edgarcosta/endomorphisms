@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for report.classify, run as: python3 test_report.py
+"""Regression tests for corpus reporting, run as: python3 test_report.py
 
 Silent on success, exit 0. On failure it prints each bad case and exits 1.
 """
@@ -48,7 +48,8 @@ CASES = [
     # under: the documented limitation, quartic CM invisible to prime-field
     # Frobenius. Units are 2 and 2, the targets 1 and 1, so nothing embeds.
     ("CC,CC", "RR,RR", "ok", "under", []),
-    ("CC,RR", "", "ok", "under", []),
+
+    ("CC,RR", "", "ok", "nobound", []),
 
     # error wins over the algebras, whatever they are.
     ("CC,RR", "CC,RR", "fail", "error", []),
@@ -131,6 +132,50 @@ def main():
         if rc != 0 or retry_ids != "10368.ba1\n":
             failures.append("default retry ids -> %r, want '10368.ba1\\n'"
                             % (retry_ids,))
+        later = os.path.join(tmpdir, "later.tsv")
+        for label, rows, wanted_b, wanted_ids in [
+            ("higher sharp retry", [(64, "M_2(RR),RR", "unsound"),
+                                    (1024, "CC,CC", "ok")], 1024, ""),
+            ("same-bound unsound", [(64, "CC,CC", "ok"),
+                                    (64, "M_2(RR),RR", "unsound")],
+             64, "10368.ba1\n"),
+            ("higher unsound", [(64, "CC,CC", "ok"),
+                                (1024, "M_2(RR),RR", "unsound")],
+             1024, "10368.ba1\n"),
+            ("earlier tight bound", [(32, "CC,CC", "ok"),
+                                     (64, "M_2(RR),RR", "unsound"),
+                                     (1024, "M_2(CC)", "ok")], 32, ""),
+        ]:
+            for reverse in (False, True):
+                ordered = list(reversed(rows)) if reverse else rows
+                with open(results, "w") as fh:
+                    for bnd, got, status in ordered[:-1]:
+                        fh.write("10368.ba1\tg2\t%d\tCC,CC\t%s\t0.01\t%s\n"
+                                 % (bnd, got, status))
+                with open(later, "w") as fh:
+                    bnd, got, status = ordered[-1]
+                    fh.write("10368.ba1\tg2\t%d\tCC,CC\t%s\t0.01\t%s\n"
+                             % (bnd, got, status))
+                output = StringIO()
+                with redirect_stdout(output):
+                    rc = report.main([results, later, "--list-nonsharp", retry])
+                with open(retry) as fh:
+                    retry_ids = fh.read()
+                if (rc != 0 or retry_ids != wanted_ids
+                        or "Bounds used: g2 B=%d: 1" % wanted_b not in output.getvalue()):
+                    failures.append("%s (reverse=%s): retry=%r, report:\n%s"
+                                    % (label, reverse, retry_ids, output.getvalue()))
+        with open(results, "w") as fh:
+            fh.write("twist210\tg2\t0\tRR\t\t0.01\tok\n")
+        output = StringIO()
+        with redirect_stdout(output):
+            rc = report.main([results, "--by-id", "--list-nonsharp", retry])
+        with open(retry) as fh:
+            retry_ids = fh.read()
+        if (rc != 0 or retry_ids != "twist210\n"
+                or "g2  nobound" not in output.getvalue()):
+            failures.append("empty-bound default retry: ids=%r, report:\n%s"
+                            % (retry_ids, output.getvalue()))
     for line in failures:
         print(line)
     return 1 if failures else 0
