@@ -6,6 +6,45 @@ AttachSpec(GetEnv("POLRED_SPEC"));
 
 R<x> := PolynomialRing(Rationals());
 
+// Preserve monic and constant term 1 normalization over Z, Q, and GF(5).
+// Checking each factor catches sign errors that their product alone misses.
+procedure test_square_normalization()
+    for k in [* Integers(), Rationals(), GF(5) *] do
+        S<t> := PolynomialRing(k);
+        f := 1 + t + 3*t^2;
+        altsq := AlternatingSquareCharacteristicPolynomial(f);
+        symsq := S!SymmetricSquareCharacteristicPolynomial(f);
+        assert Coefficient(symsq, 0) eq 1;
+        assert altsq eq 1 - 3*t;
+        assert symsq eq 1 + 2*t - 6*t^2 - 27*t^3;
+        assert TensorCharacteristicPolynomial(f, f) eq altsq * symsq;
+
+        f := t^2 + t + 3;
+        altsq := AlternatingSquareCharacteristicPolynomial(f);
+        symsq := S!SymmetricSquareCharacteristicPolynomial(f);
+        assert IsMonic(altsq) and IsMonic(symsq);
+        assert altsq eq t - 3;
+        assert symsq eq t^3 + 2*t^2 - 6*t - 27;
+        assert TensorCharacteristicPolynomial(f, f) eq altsq * symsq;
+    end for;
+end procedure;
+
+test_square_normalization();
+
+// A linear polynomial has alternating square 1 and symmetric square f.
+// Over GF(5), either sign squares to 1, so the chosen root needs normalization.
+procedure test_square_normalization_finite_field_linear()
+    S<t> := PolynomialRing(GF(5));
+    f := t - 1;
+    altsq := AlternatingSquareCharacteristicPolynomial(f);
+    assert altsq eq 1;
+    symsq := S!SymmetricSquareCharacteristicPolynomial(f);
+    assert symsq eq f;
+    assert TensorCharacteristicPolynomial(f, f) eq altsq * symsq;
+end procedure;
+
+test_square_normalization_finite_field_linear();
+
 // ----- AlternatingSquare / SymmetricSquare CharacteristicPolynomial -----
 // CMSV (arXiv:1705.09248) Section 7. Tensor(f,f) = alt^2 * f2, so alt has degree
 // d*(d-1)/2. The literals below come from the elementary symmetric functions of

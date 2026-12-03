@@ -23,8 +23,9 @@ intrinsic PowerCharacteristicPolynomial(f::RngUPolElt, k::RngIntElt) -> RngUPolE
 end intrinsic;
 
 intrinsic AlternatingSquareCharacteristicPolynomial(f::RngUPolElt) -> RngUPolElt
-    {return the characteristic polynomial of the induced linear transformation on the alternating square;
-    constant-term-one inputs produce constant-term-one output, and monic inputs produce monic output, with monic precedence}
+    {The characteristic polynomial on the alternating square for f.
+    Monic f gives monic output; otherwise, constant term 1 in f gives
+    constant term 1 in the output}
     d := Degree(f);
     g := TensorCharacteristicPolynomial(f, f)/PowerCharacteristicPolynomial(f, 2);
     assert IsOne(Denominator(g));
@@ -33,28 +34,26 @@ intrinsic AlternatingSquareCharacteristicPolynomial(f::RngUPolElt) -> RngUPolElt
         bool, res := IsSquare(Parent(f)!(-g));
     end if;
     assert bool;
-    if not IsMonic(f) and Coefficient(f, 0) eq 1 and Coefficient(res, 0) eq -1 then
-        res := -res;
+    if IsMonic(f) then
+        res := Parent(f)!(res / LeadingCoefficient(res));
+    elif Coefficient(f, 0) eq 1 then
+        res := Parent(f)!(res / Coefficient(res, 0));
     end if;
     assert Degree(res) eq d*(d-1) div 2;
     return res;
 end intrinsic;
 
 intrinsic SymmetricSquareCharacteristicPolynomial(f::RngUPolElt) -> RngUPolElt
-    {return the characteristic polynomial of the induced linear transformation on the symmetric square}
-    // we will do this by dividing by the factor corresponding to the alternating square
+    {The characteristic polynomial on the symmetric square for monic f or
+    nonmonic f of even degree with constant term 1. The output is monic for
+    monic f and has constant term 1 otherwise}
     d := Degree(f);
     fof := TensorCharacteristicPolynomial(f, f);
-    f2 := PowerCharacteristicPolynomial(f, 2);
-    g := fof/f2;
-    assert IsOne(Denominator(g));
-    bool, altsquaref := IsSquare(Parent(f)!g);
-    assert bool;
-    assert Degree(altsquaref) eq d*(d-1) div 2;
-    res := Parent(f)! fof/ altsquaref;
+    altsquaref := AlternatingSquareCharacteristicPolynomial(f);
+    res := fof / altsquaref;
     assert IsOne(Denominator(res));
     assert Degree(res) eq d*(d+1) div 2;
-    return res;
+    return Parent(f)!res;
 end intrinsic;
 
 intrinsic LPolynomials(C::Crv, B::RngIntElt) -> SeqEnum
